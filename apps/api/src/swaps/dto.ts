@@ -6,6 +6,9 @@ import {
   IsOptional,
   IsString,
   Matches,
+  Validate,
+  ValidatorConstraint,
+  ValidatorConstraintInterface,
   Max,
   MaxLength,
   Min,
@@ -13,12 +16,28 @@ import {
 
 const PG_INT_MAX = 2147483647;
 
+/** True only for real calendar dates in YYYY-MM-DD form (rejects e.g. 2026-02-30). */
+export function isRealIsoDate(value: unknown): boolean {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+@ValidatorConstraint({ name: 'isRealIsoDate', async: false })
+export class IsRealIsoDateConstraint implements ValidatorConstraintInterface {
+  validate(value: unknown): boolean {
+    return isRealIsoDate(value);
+  }
+  defaultMessage(): string {
+    return 'weekStart must be a real calendar date (YYYY-MM-DD)';
+  }
+}
+
 export class WeekStartQueryDto {
   /** ISO date (YYYY-MM-DD) of the Monday that starts the dining week. */
   @IsOptional()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
-    message: 'weekStart must be an ISO date (YYYY-MM-DD)',
-  })
+  @Validate(IsRealIsoDateConstraint)
   weekStart?: string;
 }
 

@@ -173,8 +173,6 @@ export const VERIFIED_BENCHMARKS: BenchmarkRow[] = [
   },
 ];
 
-export const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-
 export function fmtShiftWindow(startIso: string, endIso: string): string {
   const s = new Date(startIso);
   const e = new Date(endIso);
@@ -195,20 +193,6 @@ export function fmtShiftWindow(startIso: string, endIso: string): string {
     timeZone: 'America/New_York',
   });
   return `${day} · ${startT}–${endT}`;
-}
-
-export function fmtCompactDayTime(startIso: string): string {
-  const s = new Date(startIso);
-  const day = s.toLocaleDateString('en-US', {
-    weekday: 'short',
-    timeZone: 'America/New_York',
-  });
-  const time = s.toLocaleTimeString('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone: 'America/New_York',
-  });
-  return `${day} ${time}`;
 }
 
 export function firstName(fullName: string): string {

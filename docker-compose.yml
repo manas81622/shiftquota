@@ -39,6 +39,8 @@ services:
       PORT: 4003
       DATABASE_URL: postgresql://${POSTGRES_USER:-hybrid}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-shiftquota}
       SOLVER_URL: http://solver-service:8003
+      SHIFTQUOTA_API_KEY: ${SHIFTQUOTA_API_KEY:-}
+      DEMO_AUTH_BYPASS: ${DEMO_AUTH_BYPASS:-false}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3003,http://127.0.0.1:3003}
     ports:
       - "4003:4003"
@@ -53,6 +55,7 @@ services:
       context: ./apps/web
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4003}
+        NEXT_PUBLIC_SHIFTQUOTA_API_KEY: ${NEXT_PUBLIC_SHIFTQUOTA_API_KEY:-}
     ports:
       - "3003:3003"
     depends_on:

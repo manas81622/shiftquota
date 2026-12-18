@@ -15,8 +15,8 @@ import TopBar from './TopBar';
 import SwapCyclesView from './SwapCyclesView';
 import HourCapMonitorView from './HourCapMonitorView';
 import BenchmarksProofView from './BenchmarksProofView';
+import { API_URL, readJson, writeHeaders } from '../lib/api';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4003';
 
 export default function ShiftQuotaConsole() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('board');
@@ -123,9 +123,18 @@ export default function ShiftQuotaConsole() {
   const handleDiscover = async () => {
     setSolving(true);
     try {
-      const res = await fetch(`${API_URL}/swaps/discover`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Solver failed');
+      const res = await fetch(`${API_URL}/swaps/discover`, {
+        method: 'POST',
+        headers: writeHeaders(),
+      });
+      const data = await readJson<{
+        solve_latency_ms: number;
+        stats: {
+          direct_pickups_found: number;
+          two_way_cycles_found: number;
+          three_way_cycles_found: number;
+        };
+      }>(res);
       showToast(
         'ok',
         `Found ${data.stats.direct_pickups_found} 1-way, ${data.stats.two_way_cycles_found} 2-way, and ${data.stats.three_way_cycles_found} 3-way matches in ${data.solve_latency_ms} ms.`,
@@ -143,14 +152,10 @@ export default function ShiftQuotaConsole() {
     try {
       const res = await fetch(`${API_URL}/swaps/proposals/${proposalId}/execute`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: writeHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ executedBy: 'ub-cds-one-tap-console' }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        const reason = data.violations?.join('; ') || data.message || 'Conflict (409)';
-        throw new Error(reason);
-      }
+      await readJson(res);
       showToast(
         'ok',
         `Executed ${cycleLength === 1 ? '1-way pickup' : `${cycleLength}-way trade cycle`} atomically — F-1 20.0h cap verified.`,
@@ -168,14 +173,13 @@ export default function ShiftQuotaConsole() {
     try {
       const res = await fetch(`${API_URL}/swaps/requests`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: writeHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           shiftId,
           note: 'Posted via ShiftQuota console',
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not post shift');
+      await readJson(res);
       showToast('ok', 'Shift posted open for swap. Run solver to refresh matches.');
       await loadAll();
     } catch (err) {

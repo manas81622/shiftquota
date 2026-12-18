@@ -323,6 +323,11 @@ export class SwapsService {
     ];
 
     const persisted = await this.db.withTransaction(async (client) => {
+      // Serialize concurrent discovery runs so two overlapping "expire old +
+      // insert new" transactions cannot both insert and leave duplicate
+      // PROPOSED rows. The lock is released automatically at COMMIT/ROLLBACK.
+      await client.query(`SELECT pg_advisory_xact_lock(hashtext('shiftquota_discover'))`);
+
       await client.query(
         `UPDATE swap_proposals SET status = 'EXPIRED' WHERE status = 'PROPOSED'`,
       );
@@ -370,8 +375,9 @@ export class SwapsService {
 
   /**
    * Atomic Multi-Party Swap Execution (1-way pickup, 2-way, or 3-way cycle).
-   * Acquires PostgreSQL SELECT ... FOR UPDATE locks in deterministic ascending ID order
-   * on workers first, then shifts, preventing deadlocks and concurrent cap breaches.
+   * Acquires PostgreSQL SELECT ... FOR UPDATE row locks one at a time in deterministic
+   * ascending ID order: workers (ASC), then shifts (ASC), then the proposal row,
+   * preventing deadlocks and concurrent cap breaches regardless of planner order.
    */
   async executeProposal(proposalId: number, executedBy = 'one-tap-console') {
     const result = await this.db.withTransaction(async (client) => {
@@ -404,25 +410,33 @@ export class SwapsService {
       );
       const shiftIds = sortLockIds(legs.map((l) => l.shift_id));
 
-      // Level 1: Lock workers in deterministic ascending ID order
-      const lockedWorkersRes = await client.query<{
+      // Level 1: Lock workers one row at a time, in ascending ID order.
+      // Issuing one `WHERE id = $1 FOR UPDATE` per row makes the acquisition
+      // order explicit in application code, so deadlock-freedom does not depend
+      // on the PostgreSQL planner's row order for a multi-row `id = ANY(...)`
+      // scan (which is not contractually guaranteed to follow ORDER BY).
+      type LockedWorkerRow = {
         id: number;
         name: string;
         visa_status: 'F1' | 'DOMESTIC';
         weekly_hour_cap: string;
         min_rest_hours: string;
         qualifications: string[];
-      }>(
-        `SELECT id, name, visa_status, weekly_hour_cap, min_rest_hours, qualifications
-         FROM workers
-         WHERE id = ANY($1::int[])
-         ORDER BY id ASC
-         FOR UPDATE`,
-        [workerIds],
-      );
+      };
+      const lockedWorkerRows: LockedWorkerRow[] = [];
+      for (const workerId of workerIds) {
+        const res = await client.query<LockedWorkerRow>(
+          `SELECT id, name, visa_status, weekly_hour_cap, min_rest_hours, qualifications
+           FROM workers
+           WHERE id = $1
+           FOR UPDATE`,
+          [workerId],
+        );
+        if (res.rows[0]) lockedWorkerRows.push(res.rows[0]);
+      }
 
-      // Lock shifts in deterministic ascending ID order
-      const lockedShiftsRes = await client.query<{
+      // Level 2: Lock shifts one row at a time, in ascending ID order.
+      type LockedShiftRow = {
         id: number;
         worker_id: number;
         dining_hall: string;
@@ -433,15 +447,19 @@ export class SwapsService {
         week_start: Date | string;
         status: 'ASSIGNED' | 'OPEN_FOR_SWAP' | 'COMPLETED';
         version: number;
-      }>(
-        `SELECT id, worker_id, dining_hall, station, starts_at, ends_at,
-                duration_hours, week_start, status, version
-         FROM shifts
-         WHERE id = ANY($1::int[])
-         ORDER BY id ASC
-         FOR UPDATE`,
-        [shiftIds],
-      );
+      };
+      const lockedShiftRows: LockedShiftRow[] = [];
+      for (const shiftId of shiftIds) {
+        const res = await client.query<LockedShiftRow>(
+          `SELECT id, worker_id, dining_hall, station, starts_at, ends_at,
+                  duration_hours, week_start, status, version
+           FROM shifts
+           WHERE id = $1
+           FOR UPDATE`,
+          [shiftId],
+        );
+        if (res.rows[0]) lockedShiftRows.push(res.rows[0]);
+      }
 
       // Level 3: Now lock & re-verify proposal status after workers & shifts are locked
       const propLockedRes = await client.query<{
@@ -494,7 +512,7 @@ export class SwapsService {
       );
 
       const workersById = new Map<number, WorkerRecord>(
-        lockedWorkersRes.rows.map((w) => [
+        lockedWorkerRows.map((w) => [
           w.id,
           {
             id: w.id,
@@ -507,7 +525,7 @@ export class SwapsService {
         ]),
       );
 
-      const toShiftRecord = (s: (typeof lockedShiftsRes.rows)[number]): ShiftRecord => ({
+      const toShiftRecord = (s: LockedShiftRow): ShiftRecord => ({
         id: s.id,
         worker_id: s.worker_id,
         dining_hall: s.dining_hall,
@@ -521,7 +539,7 @@ export class SwapsService {
       });
 
       const lockedShiftsById = new Map<number, ShiftRecord>(
-        lockedShiftsRes.rows.map((s) => [s.id, toShiftRecord(s)]),
+        lockedShiftRows.map((s) => [s.id, toShiftRecord(s)]),
       );
 
       const allWorkerShifts = new Map<number, ShiftRecord[]>();

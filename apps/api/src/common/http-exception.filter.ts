@@ -45,7 +45,7 @@ export class SanitizedExceptionFilter implements ExceptionFilter {
         statusCode: status,
         message:
           status === 503
-            ? 'Solver service unavailable, please try again shortly'
+            ? safeServiceUnavailableMessage(exception)
             : 'Internal server error',
       });
       return;
@@ -57,4 +57,30 @@ export class SanitizedExceptionFilter implements ExceptionFilter {
     );
     res.status(500).json({ statusCode: 500, message: 'Internal server error' });
   }
+}
+
+/**
+ * 503s are only ever raised by our own code with fixed, non-sensitive messages
+ * (solver unavailable, write auth not configured). Pass those through so the
+ * client sees the real reason; fall back to a generic message otherwise.
+ */
+const SAFE_503_MESSAGES = new Set([
+  'Solver service unavailable',
+  'Write authentication is not configured',
+]);
+
+function safeServiceUnavailableMessage(exception: HttpException): string {
+  const body = exception.getResponse();
+  const message =
+    typeof body === 'string'
+      ? body
+      : typeof (body as { message?: unknown }).message === 'string'
+        ? ((body as { message: string }).message)
+        : '';
+  if (SAFE_503_MESSAGES.has(message)) {
+    return message === 'Solver service unavailable'
+      ? 'Solver service unavailable, please try again shortly'
+      : message;
+  }
+  return 'Service unavailable, please try again shortly';
 }

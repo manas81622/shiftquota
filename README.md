@@ -88,24 +88,40 @@ At 100 workers, adding 3-way cycles raises cycle-only fill rate from 77.4% to 90
 
 ### Live 20-Way PostgreSQL Concurrency Stress Test (`apps/api/test/concurrency.ts`)
 
-Run in-process against the NestJS `SwapsService` transaction logic and a live PostgreSQL 17 database (`npm run test:concurrency` in `apps/api`):
-- **Trial 1 (F-1 20.0h Cap Race)**: 20 simultaneous distinct 2.0h shift pickups targeting one F-1 worker already at `18.0h / 20.0h` resulted in **1 winner (HTTP 200)**, **19 HTTP 409 Conflict**, final F-1 hours **`20.00h`**, and **0 cap breaches** in `50.94 ms`.
-- **Trial 2 (Double-Booking Race)**: 20 simultaneous workers claiming the exact same open shift resulted in **1 winner (HTTP 200)**, **19 HTTP 409 Conflict**, and **0 double-bookings** in `12.24 ms`.
-- **Deadlock Counter**: `pg_stat_database.deadlocks` delta = **`0`**.
+Run in-process against the NestJS `SwapsService` transaction logic and a live PostgreSQL 17 database (`npm run test:concurrency` in `apps/api`, ideally pointed at a disposable copy of the database via `DATABASE_URL`). The harness calls `SwapsService.executeProposal` directly, so outcomes are counted as resolved promises vs. thrown `ConflictException`s; on the HTTP controller those map to `200 OK` and `409 Conflict` respectively.
+
+Latest observed run (PostgreSQL 17, disposable copy database):
+- **Trial 1 (F-1 20.0h Cap Race)**: 20 simultaneous distinct 2.0h shift pickups targeting one F-1 worker already at `18.0h / 20.0h` resulted in **1 winner** and **19 ConflictExceptions** (HTTP `200` / `409` on the controller), final F-1 hours **`20.00h`**, and **0 cap breaches** in `55.28 ms`.
+- **Trial 2 (Double-Booking Race)**: 20 simultaneous workers claiming the exact same open shift resulted in **1 winner** and **19 ConflictExceptions** (HTTP `200` / `409` on the controller), and **0 double-bookings** in `14.01 ms`.
+- **Deadlock Counter**: `pg_stat_database.deadlocks` delta for the test database = **`0`**.
 
 ---
 
 ## Notes & Debugging
 
-During the first run of the 20-way concurrency stress test, PostgreSQL threw an AB-BA deadlock when concurrent requests locked `swap_proposals` first and `workers` second in different orders. Fixing it required enforcing a single global lock hierarchy inside `swaps.service.ts`:
+During the first run of the 20-way concurrency stress test, PostgreSQL threw an AB-BA deadlock when concurrent requests locked `swap_proposals` first and `workers` second in different orders. Fixing it required enforcing a single global lock hierarchy inside `swaps.service.ts`. Locks are now taken **one row at a time** in a loop over IDs sorted ascending in application code, so the acquisition order is explicit and does not depend on the order in which the PostgreSQL planner happens to return rows from a multi-row `WHERE id = ANY(...)` scan:
 
 ```
-1. SELECT ... FROM workers WHERE id = ANY($1) ORDER BY id ASC FOR UPDATE
-2. SELECT ... FROM shifts  WHERE id = ANY($1) ORDER BY id ASC FOR UPDATE
-3. SELECT ... FROM swap_proposals WHERE id = $1 FOR UPDATE
+1. for id in sorted(worker_ids):  SELECT ... FROM workers WHERE id = $id FOR UPDATE
+2. for id in sorted(shift_ids):   SELECT ... FROM shifts  WHERE id = $id FOR UPDATE
+3. SELECT ... FROM swap_proposals WHERE id = $proposal_id FOR UPDATE
 ```
 
-After switching to deterministic ascending-ID lock acquisition, re-running both 20-way concurrency trials dropped `pg_stat_database.deadlocks` to `0` while keeping p100 batch completion under 51 ms.
+Because every transaction acquires locks in the same global order (workers ASC, then shifts ASC, then the proposal), no two transactions can wait on each other cyclically. After switching to deterministic ascending-ID lock acquisition, re-running both 20-way concurrency trials kept `pg_stat_database.deadlocks` at `0`.
+
+Concurrent solver discovery runs are additionally serialized with a transaction-scoped `pg_advisory_xact_lock`, so two overlapping expire-old + insert-new transactions cannot leave duplicate `PROPOSED` rows.
+
+---
+
+## Write-Endpoint Authentication
+
+Mutating endpoints (`POST /swaps/requests`, `POST /swaps/discover`, `POST /swaps/proposals/:id/execute`) are protected by `ApiAuthGuard` (`apps/api/src/common/guards/api-auth.guard.ts`):
+
+- Send the shared secret as `x-api-key: <key>` or `Authorization: Bearer <key>`; it is compared with `SHIFTQUOTA_API_KEY` using constant-time `crypto.timingSafeEqual` (over SHA-256 digests, so differing lengths are handled safely). Missing or wrong keys get `401 Unauthorized`.
+- `DEMO_AUTH_BYPASS=true` allows unauthenticated requests and is intended **only** for the local interactive demo (see `.env.example`).
+- If neither `SHIFTQUOTA_API_KEY` nor `DEMO_AUTH_BYPASS=true` is set, write endpoints fail closed with `503`.
+- Read endpoints (`GET /workers`, `/shifts`, `/swaps/proposals`, `/swaps/audit`, `/health`) stay public.
+- The console (`apps/web/src/lib/api.ts`) sends `x-api-key` when `NEXT_PUBLIC_SHIFTQUOTA_API_KEY` is set at build time and shows a clear message on `401`. Because `NEXT_PUBLIC_*` values ship in the browser bundle, use that only for non-public consoles; public deployments should inject the key through a trusted server-side proxy.
 
 ---
 
@@ -123,7 +139,7 @@ PGPASSWORD=hybrid psql -h 127.0.0.1 -U hybrid -d shiftquota -f db/seed.sql
 cd services/solver-service && ../../.venv/bin/uvicorn app.main:app --port 8003
 
 # 3. Start NestJS + Socket.IO API (:4003)
-cd apps/api && npm run build && npm start
+cd apps/api && npm run build && DEMO_AUTH_BYPASS=true npm start   # or set SHIFTQUOTA_API_KEY=...
 
 # 4. Start Next.js 15 Console (:3003)
 cd apps/web && npm run build && npm start
@@ -132,7 +148,7 @@ cd apps/web && npm run build && npm start
 Or run the full stack with Docker Compose:
 
 ```bash
-cp .env.example .env   # then set a strong POSTGRES_PASSWORD
+cp .env.example .env   # then set a strong POSTGRES_PASSWORD (DEMO_AUTH_BYPASS=true keeps the local demo clickable)
 docker compose up --build
 ```
 
@@ -145,3 +161,7 @@ cd services/solver-service && ../../.venv/bin/pytest
 # NestJS API unit tests
 cd apps/api && npm test
 ```
+
+## License
+
+MIT (c) 2026 Manas Dhivare. See [LICENSE](LICENSE).

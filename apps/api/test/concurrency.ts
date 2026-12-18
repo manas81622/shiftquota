@@ -11,7 +11,7 @@ async function runConcurrencyStressTest() {
   const service = new SwapsService(db, solver, gateway);
 
   const deadlocksBeforeRes = await db.query<{ deadlocks: string }>(
-    "SELECT deadlocks::text FROM pg_stat_database WHERE datname = 'shiftquota'",
+    "SELECT deadlocks::text FROM pg_stat_database WHERE datname = current_database()",
   );
   const deadlocksBefore = Number(deadlocksBeforeRes.rows[0]?.deadlocks ?? 0);
 
@@ -167,7 +167,7 @@ async function runConcurrencyStressTest() {
     const t2OtherErrors = t2Outcomes.length - t2Winners - t2Conflicts;
 
     const deadlocksAfterRes = await db.query<{ deadlocks: string }>(
-      "SELECT deadlocks::text FROM pg_stat_database WHERE datname = 'shiftquota'",
+      "SELECT deadlocks::text FROM pg_stat_database WHERE datname = current_database()",
     );
     const newDeadlocks = Number(deadlocksAfterRes.rows[0]?.deadlocks ?? 0) - deadlocksBefore;
 
