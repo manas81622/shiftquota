@@ -15,7 +15,7 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'ShiftQuota · UB Campus Dining Shift-Swap & F-1 Cap Console',
+  title: 'ShiftQuota · UB Campus Dining Shift Trading & F-1 Cap Guard',
   description:
     'Multi-way shift-swap solver and transactional F-1 20-hour weekly cap enforcement for UB Campus Dining student workers.',
 };
@@ -26,8 +26,8 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
-      <body className="min-h-screen bg-[#F8FAFC] text-[#0F172A] font-sans antialiased selection:bg-slate-900 selection:text-white">
+    <html lang="en" className={`dark ${inter.variable} ${jetbrainsMono.variable}`}>
+      <body className="min-h-screen bg-[#050507] text-[#F5F5F7] font-sans antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
         {children}
       </body>
     </html>

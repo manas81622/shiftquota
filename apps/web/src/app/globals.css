@@ -6,14 +6,31 @@
 }
 
 :root {
-  color-scheme: light;
+  color-scheme: dark;
 }
 
+html,
 body {
-  background-color: #F8FAFC;
-  color: #0F172A;
+  background-color: #050507;
+  color: #F5F5F7;
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Subtle custom dark scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #050507;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.24);
 }

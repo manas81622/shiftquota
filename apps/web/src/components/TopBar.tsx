@@ -7,145 +7,107 @@ import type { ActiveTab } from '@/types/shiftquota';
 interface TopBarProps {
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
-  socketConnected: boolean;
   solving: boolean;
-  lastSolveMs: number | null;
   onDiscover: () => void;
-  openCount: number;
-  f1Count: number;
 }
 
-const TABS: Array<{ id: ActiveTab; label: string }> = [
-  { id: 'board', label: 'Swap Cycles & One-Tap Board' },
-  { id: 'monitor', label: 'F-1 Hour-Cap Monitor' },
-  { id: 'benchmarks', label: 'Benchmarks & Concurrency Proof' },
+const NAV_ITEMS: Array<{ id: ActiveTab; label: string }> = [
+  { id: 'board', label: 'Swaps' },
+  { id: 'monitor', label: 'Hour Caps' },
+  { id: 'benchmarks', label: 'Benchmarks' },
 ];
 
 export default function TopBar({
   activeTab,
   onTabChange,
-  socketConnected,
   solving,
-  lastSolveMs,
   onDiscover,
-  openCount,
-  f1Count,
 }: TopBarProps) {
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm">
-      <div className="mx-auto max-w-[1380px] px-6">
-        {/* Top row: brand, campus context, live status, solver action */}
-        <div className="flex h-16 items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5 min-w-0">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-900 text-white">
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 20 20"
-                fill="none"
-                aria-hidden="true"
-              >
-                <path
-                  d="M4 6.5h9.5m0 0L10.75 3.75M13.5 6.5L10.75 9.25"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-                <path
-                  d="M16 13.5H6.5m0 0L9.25 10.75M6.5 13.5l2.75 2.75"
-                  stroke="currentColor"
-                  strokeWidth="1.75"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2.5">
-                <span className="text-[15px] font-semibold tracking-tight text-slate-900">
-                  ShiftQuota
-                </span>
-                <span className="hidden sm:inline-block h-3.5 w-px bg-slate-200" />
-                <span className="hidden sm:inline-block truncate text-xs text-slate-500">
-                  Week of Dec 14 · UB Campus Dining (C3, Goodyear, Putnam&apos;s, Crossroads)
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 shrink-0">
-            <div
-              className="flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-600"
-              title="Socket.IO real-time board stream"
+    <header className="sticky top-0 z-40 border-b border-white/[0.06] bg-black/80 backdrop-blur-xl">
+      <div className="mx-auto flex h-16 max-w-[1280px] items-center justify-between px-6 lg:px-8">
+        {/* Bespoke ShiftQuota Geometric Brand Mark + Wordmark */}
+        <button
+          type="button"
+          onClick={() => onTabChange('board')}
+          className="group flex items-center gap-2.5 text-left cursor-pointer focus:outline-none"
+        >
+          <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/[0.06] ring-1 ring-white/[0.12] transition-colors group-hover:bg-white/[0.1]">
+            <svg
+              viewBox="0 0 24 24"
+              className="h-4.5 w-4.5"
+              fill="none"
+              aria-hidden="true"
             >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  socketConnected ? 'bg-emerald-500' : 'bg-slate-400'
-                }`}
+              {/* Interlocking orbital trade arcs */}
+              <path
+                d="M17.5 8.5A6.5 6.5 0 0 0 6.2 7.4"
+                stroke="#34D399"
+                strokeWidth="2.1"
+                strokeLinecap="round"
               />
-              <span className="font-mono text-[11px] font-medium text-slate-700">
-                {socketConnected ? 'Socket.IO Live' : 'Offline'}
-              </span>
-            </div>
+              <path
+                d="M16.2 5.2L18 8.7L14.3 9.2"
+                stroke="#34D399"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M6.5 15.5A6.5 6.5 0 0 0 17.8 16.6"
+                stroke="#F5F5F7"
+                strokeWidth="2.1"
+                strokeLinecap="round"
+              />
+              <path
+                d="M7.8 18.8L6 15.3L9.7 14.8"
+                stroke="#F5F5F7"
+                strokeWidth="1.9"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <circle cx="12" cy="12" r="2" fill="#FBBF24" />
+            </svg>
+          </span>
+          <span className="text-[15px] font-bold tracking-[-0.02em] text-white">
+            SHIFT<span className="text-neutral-400 font-semibold">QUOTA</span>
+          </span>
+        </button>
 
-            {lastSolveMs !== null && (
-              <span className="hidden md:inline-block font-mono text-[11px] text-slate-500 tabular-nums">
-                Solved in <strong className="font-semibold text-slate-800">{lastSolveMs} ms</strong>
-              </span>
-            )}
+        {/* Minimalist Centered Navigation */}
+        <nav aria-label="Primary" className="flex items-center gap-8">
+          {NAV_ITEMS.map((item) => {
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onTabChange(item.id)}
+                className={`relative py-1 text-sm font-medium transition-colors cursor-pointer ${
+                  isActive
+                    ? 'text-white'
+                    : 'text-neutral-400 hover:text-neutral-200'
+                }`}
+              >
+                {item.label}
+                {isActive && (
+                  <span className="absolute -bottom-[21px] left-0 right-0 h-[2px] rounded-full bg-white" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
 
-            <button
-              type="button"
-              onClick={onDiscover}
-              disabled={solving}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white shadow-xs transition hover:bg-slate-800 disabled:opacity-60 cursor-pointer"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${solving ? 'animate-spin' : ''}`} />
-              {solving ? 'Running Solver…' : 'Run Solver'}
-            </button>
-          </div>
-        </div>
-
-        {/* Bottom row: segmented navigation */}
-        <div className="flex items-center justify-between gap-4 border-t border-slate-100 py-2">
-          <nav
-            aria-label="Console views"
-            className="inline-flex items-center rounded-lg bg-slate-100 p-0.5"
-          >
-            {TABS.map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => onTabChange(tab.id)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition cursor-pointer ${
-                    active
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {tab.label}
-                  {tab.id === 'board' && openCount > 0 && (
-                    <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 tabular-nums">
-                      {openCount}
-                    </span>
-                  )}
-                  {tab.id === 'monitor' && f1Count > 0 && (
-                    <span className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 tabular-nums">
-                      {f1Count} F-1
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          <p className="hidden lg:block text-[11px] text-slate-500">
-            Replaces manual UKG Pro + WhatsApp shift trading · PostgreSQL locked execution
-          </p>
-        </div>
+        {/* Single Sleek Action Pill */}
+        <button
+          type="button"
+          onClick={onDiscover}
+          disabled={solving}
+          className="inline-flex items-center gap-2 rounded-full border border-white/[0.14] bg-white/[0.06] px-4 py-1.5 text-xs font-medium text-white transition-all hover:border-white/[0.25] hover:bg-white/[0.12] disabled:opacity-50 cursor-pointer"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 text-emerald-400 ${solving ? 'animate-spin' : ''}`} />
+          <span>{solving ? 'Solving…' : 'Run solver'}</span>
+        </button>
       </div>
     </header>
   );

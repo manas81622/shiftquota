@@ -28,12 +28,10 @@ export default function ShiftQuotaConsole() {
   const [auditLog, setAuditLog] = useState<AuditEntry[]>([]);
   const [liveEvents, setLiveEvents] = useState<LiveEvent[]>([]);
 
-  const [socketConnected, setSocketConnected] = useState(false);
   const [loading, setLoading] = useState(true);
   const [solving, setSolving] = useState(false);
   const [executingId, setExecutingId] = useState<number | null>(null);
   const [postingShiftId, setPostingShiftId] = useState<number | null>(null);
-  const [lastSolveMs, setLastSolveMs] = useState<number | null>(null);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const showToast = useCallback((kind: 'ok' | 'err', text: string) => {
@@ -91,10 +89,8 @@ export default function ShiftQuotaConsole() {
       transports: ['websocket', 'polling'],
     });
     socket.on('connect', () => {
-      setSocketConnected(true);
-      pushEvent('socket', 'Connected to ShiftQuota Socket.IO stream');
+      pushEvent('socket', 'Connected to live swap stream');
     });
-    socket.on('disconnect', () => setSocketConnected(false));
     socket.on('swap:board_updated', (payload: { action?: string }) => {
       pushEvent('board', `Board updated (${payload.action || 'change'})`);
       loadAll();
@@ -102,12 +98,9 @@ export default function ShiftQuotaConsole() {
     socket.on(
       'swap:proposals_updated',
       (payload: { count?: number; solveLatencyMs?: number }) => {
-        if (typeof payload.solveLatencyMs === 'number') {
-          setLastSolveMs(payload.solveLatencyMs);
-        }
         pushEvent(
           'solver',
-          `Solver discovered ${payload.count ?? 0} compliant proposals in ${payload.solveLatencyMs ?? '?'} ms`,
+          `Discovered ${payload.count ?? 0} compliant proposals in ${payload.solveLatencyMs ?? '?'} ms`,
         );
         loadAll();
       },
@@ -133,7 +126,6 @@ export default function ShiftQuotaConsole() {
       const res = await fetch(`${API_URL}/swaps/discover`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Solver failed');
-      setLastSolveMs(data.solve_latency_ms);
       showToast(
         'ok',
         `Found ${data.stats.direct_pickups_found} 1-way, ${data.stats.two_way_cycles_found} 2-way, and ${data.stats.three_way_cycles_found} 3-way matches in ${data.solve_latency_ms} ms.`,
@@ -179,12 +171,12 @@ export default function ShiftQuotaConsole() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           shiftId,
-          note: 'Posted via ShiftQuota Console',
+          note: 'Posted via ShiftQuota console',
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Could not post shift');
-      showToast('ok', `Shift #${shiftId} posted to Swap Board. Run Solver to match.`);
+      showToast('ok', 'Shift posted open for swap. Run solver to refresh matches.');
       await loadAll();
     } catch (err) {
       showToast('err', (err as Error).message);
@@ -193,44 +185,40 @@ export default function ShiftQuotaConsole() {
     }
   };
 
-  const f1Count = workers.filter((w) => w.visaStatus === 'F1').length;
-
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A]">
+    <div className="min-h-screen bg-[#050507] text-[#F5F5F7]">
       <TopBar
         activeTab={activeTab}
         onTabChange={setActiveTab}
-        socketConnected={socketConnected}
         solving={solving}
-        lastSolveMs={lastSolveMs}
         onDiscover={handleDiscover}
-        openCount={openRequests.length}
-        f1Count={f1Count}
       />
 
-      <main className="mx-auto max-w-[1380px] px-6 py-6">
-        {toast && (
+      {toast && (
+        <div className="mx-auto max-w-[1280px] px-6 lg:px-8 pt-4">
           <div
             role="status"
-            className={`mb-5 flex items-center justify-between rounded-lg border px-4 py-2.5 text-xs font-medium ${
+            className={`flex items-center justify-between rounded-2xl border px-4 py-3 text-xs font-medium ${
               toast.kind === 'ok'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                : 'border-rose-200 bg-rose-50 text-rose-900'
+                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
+                : 'border-rose-500/30 bg-rose-500/10 text-rose-200'
             }`}
           >
             <span>{toast.text}</span>
             <button
               type="button"
               onClick={() => setToast(null)}
-              className="ml-4 text-slate-500 hover:text-slate-800 cursor-pointer"
+              className="ml-4 text-neutral-400 hover:text-white cursor-pointer"
             >
               Dismiss
             </button>
           </div>
-        )}
+        </div>
+      )}
 
+      <main>
         {loading ? (
-          <div className="rounded-xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500">
+          <div className="mx-auto max-w-[1280px] px-6 lg:px-8 py-24 text-center text-sm text-neutral-500">
             Loading UB Campus Dining schedule…
           </div>
         ) : activeTab === 'board' ? (
@@ -241,7 +229,6 @@ export default function ShiftQuotaConsole() {
             proposals={proposals}
             auditLog={auditLog}
             liveEvents={liveEvents}
-            socketConnected={socketConnected}
             executingId={executingId}
             postingShiftId={postingShiftId}
             onExecute={handleExecute}
