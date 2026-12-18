@@ -74,7 +74,7 @@ Compares 2-way-only, 2+3-way, and full 1+2+3-way fill rates across 40, 100, and 
 
 ## Verified Benchmarks
 
-### Multi-Scale Solver Simulation (`services/solver-service/benchmark.py`)
+### Multi-Scale Solver Simulation (`eval/benchmark_solver.py`)
 
 Deterministic UB campus dining simulation (55% F-1 staff capped at 20.0h/week, 45% domestic staff capped at 28.0h/week, 8h minimum rest gap, class/exam conflict blocks):
 
@@ -86,9 +86,9 @@ Deterministic UB campus dining simulation (55% F-1 staff capped at 20.0h/week, 4
 
 At 100 workers, adding 3-way cycles raises cycle-only fill rate from 77.4% to 90.3%, and combining 1-way pickups with 2-way/3-way ILP packing reaches 100.0% in 59.52 ms with 0% constraint violations across all scales.
 
-### Live 20-Way PostgreSQL Concurrency Stress Test (`scripts/concurrency_stress_test.py`)
+### Live 20-Way PostgreSQL Concurrency Stress Test (`apps/api/test/concurrency.ts`)
 
-Run directly against live NestJS (`:4003`) and PostgreSQL 17:
+Run in-process against the NestJS `SwapsService` transaction logic and a live PostgreSQL 17 database (`npm run test:concurrency` in `apps/api`):
 - **Trial 1 (F-1 20.0h Cap Race)**: 20 simultaneous distinct 2.0h shift pickups targeting one F-1 worker already at `18.0h / 20.0h` resulted in **1 winner (HTTP 200)**, **19 HTTP 409 Conflict**, final F-1 hours **`20.00h`**, and **0 cap breaches** in `50.94 ms`.
 - **Trial 2 (Double-Booking Race)**: 20 simultaneous workers claiming the exact same open shift resulted in **1 winner (HTTP 200)**, **19 HTTP 409 Conflict**, and **0 double-bookings** in `12.24 ms`.
 - **Deadlock Counter**: `pg_stat_database.deadlocks` delta = **`0`**.
@@ -112,6 +112,9 @@ After switching to deterministic ascending-ID lock acquisition, re-running both 
 ## Running Locally
 
 ```bash
+# 0. (Optional) create the Python virtualenv used by the solver commands below
+python3 -m venv .venv && .venv/bin/pip install -r services/solver-service/requirements.txt
+
 # 1. Initialize and seed PostgreSQL
 PGPASSWORD=hybrid psql -h 127.0.0.1 -U hybrid -d shiftquota -f db/init.sql
 PGPASSWORD=hybrid psql -h 127.0.0.1 -U hybrid -d shiftquota -f db/seed.sql
@@ -129,6 +132,7 @@ cd apps/web && npm run build && npm start
 Or run the full stack with Docker Compose:
 
 ```bash
+cp .env.example .env   # then set a strong POSTGRES_PASSWORD
 docker compose up --build
 ```
 

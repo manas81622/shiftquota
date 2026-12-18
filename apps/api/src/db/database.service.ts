@@ -29,7 +29,12 @@ export class DatabaseService implements OnModuleDestroy {
       await client.query('COMMIT');
       return result;
     } catch (err) {
-      await client.query('ROLLBACK');
+      // Never let a failed ROLLBACK mask the original error.
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        /* connection already broken; pool will discard it on release */
+      }
       throw err;
     } finally {
       client.release();

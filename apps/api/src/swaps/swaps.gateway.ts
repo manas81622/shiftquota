@@ -1,9 +1,11 @@
 import { WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import { Server } from 'socket.io';
+import { allowedCorsOrigins } from '../common/cors';
 
 @WebSocketGateway({
   cors: {
-    origin: '*',
+    origin: allowedCorsOrigins(),
+    methods: ['GET', 'POST'],
   },
 })
 export class SwapsGateway {

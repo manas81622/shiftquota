@@ -1,4 +1,4 @@
-import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 
 export interface SolverLeg {
   shift_id: number;
@@ -52,25 +52,32 @@ export class SolverClientService {
   private readonly baseUrl =
     process.env.SOLVER_URL || 'http://127.0.0.1:8003';
 
+  private readonly timeoutMs = Number(process.env.SOLVER_TIMEOUT_MS || 20_000);
+  private readonly logger = new Logger(SolverClientService.name);
+
   async solveCycles(payload: unknown): Promise<SolveCyclesResponse> {
     let resp: Response;
     try {
-      resp = await fetch(`${this.baseUrl}/solve/cycles`, {
+      resp = await fetch(this.baseUrl + '/solve/cycles', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        // Bound how long a discover request can hold an API worker.
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (err) {
-      throw new ServiceUnavailableException(
-        `Solver service unreachable at ${this.baseUrl}: ${(err as Error).message}`,
+      // Details (URL, cause) are logged server-side only; the global filter
+      // returns a generic 503 message to the client.
+      this.logger.error(
+        'Solver unreachable at ' + this.baseUrl + ': ' + (err as Error).message,
       );
+      throw new ServiceUnavailableException('Solver service unavailable');
     }
 
     if (!resp.ok) {
-      const text = await resp.text();
-      throw new ServiceUnavailableException(
-        `Solver service error (${resp.status}): ${text}`,
-      );
+      const text = await resp.text().catch(() => '');
+      this.logger.error('Solver error ' + resp.status + ': ' + text.slice(0, 2000));
+      throw new ServiceUnavailableException('Solver service unavailable');
     }
 
     return (await resp.json()) as SolveCyclesResponse;

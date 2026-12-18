@@ -2,16 +2,18 @@ services:
   postgres:
     image: postgres:17-alpine
     environment:
-      POSTGRES_USER: hybrid
-      POSTGRES_PASSWORD: hybrid
-      POSTGRES_DB: shiftquota
+      POSTGRES_USER: ${POSTGRES_USER:-hybrid}
+      # No default password: set POSTGRES_PASSWORD in .env (see .env.example).
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-shiftquota}
     ports:
-      - "5432:5432"
+      # Bind to loopback only so the database is not reachable from the network.
+      - "127.0.0.1:5432:5432"
     volumes:
       - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
       - ./db/seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U hybrid -d shiftquota"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -19,8 +21,11 @@ services:
   solver-service:
     build:
       context: ./services/solver-service
+    environment:
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3003,http://127.0.0.1:3003}
     ports:
-      - "8003:8003"
+      # Internal service: reachable from the host only, not the network.
+      - "127.0.0.1:8003:8003"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health')"]
       interval: 10s
@@ -32,21 +37,22 @@ services:
       context: ./apps/api
     environment:
       PORT: 4003
-      DATABASE_URL: postgresql://hybrid:hybrid@postgres:5432/shiftquota
+      DATABASE_URL: postgresql://${POSTGRES_USER:-hybrid}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-shiftquota}
       SOLVER_URL: http://solver-service:8003
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3003,http://127.0.0.1:3003}
     ports:
       - "4003:4003"
     depends_on:
       postgres:
         condition: service_healthy
       solver-service:
-        condition: service_started
+        condition: service_healthy
 
   web:
     build:
       context: ./apps/web
       args:
-        NEXT_PUBLIC_API_URL: http://localhost:4003
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4003}
     ports:
       - "3003:3003"
     depends_on:

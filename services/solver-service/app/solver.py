@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import time
 from collections import defaultdict
 from datetime import date, datetime
@@ -22,6 +23,16 @@ from .models import (
 
 F1_LEGAL_WEEKLY_CAP = 20.0
 EPS = 1e-6
+
+# Resource caps (override with env vars). MAX_CANDIDATES bounds how many
+# proposal candidates a single solve may materialize; MILP_TIME_LIMIT_S bounds
+# the branch-and-bound search inside scipy.optimize.milp.
+MAX_CANDIDATES = int(os.environ.get("SOLVER_MAX_CANDIDATES", "20000"))
+MILP_TIME_LIMIT_S = float(os.environ.get("SOLVER_MILP_TIME_LIMIT_S", "10"))
+
+
+class SolverLimitExceeded(Exception):
+    """Raised when a solve would exceed MAX_CANDIDATES."""
 
 
 def effective_weekly_cap(worker: WorkerInput) -> float:
@@ -245,6 +256,7 @@ def solve_optimal_disjoint_batch(candidates: list[SwapProposalCandidate]) -> tup
         integrality=np.ones(n, dtype=int),
         bounds=Bounds(lb=0.0, ub=1.0),
         constraints=constraints,
+        options={"time_limit": MILP_TIME_LIMIT_S},
     )
 
     selected: set[str] = set()
@@ -255,6 +267,13 @@ def solve_optimal_disjoint_batch(candidates: list[SwapProposalCandidate]) -> tup
 
     ilp_ms = round((time.perf_counter() - t0) * 1000.0, 3)
     return selected, ilp_ms
+
+
+def _guard_candidate_count(count: int) -> None:
+    if count > MAX_CANDIDATES:
+        raise SolverLimitExceeded(
+            f"candidate proposals exceeded limit of {MAX_CANDIDATES}"
+        )
 
 
 def solve_cycles(req: SolveRequest) -> SolveResponse:
@@ -342,6 +361,7 @@ def solve_cycles(req: SolveRequest) -> SolveResponse:
 
             matches_for_shift.sort(key=lambda p: (-p.priority_score, p.legs[0].to_worker_id))
             direct_pickups.extend(matches_for_shift[: req.max_pickups_per_shift])
+            _guard_candidate_count(len(direct_pickups))
 
     # --- 2. Directed Feasibility Graph for 2-Way & 3-Way Trade Cycles ---
     # Edge u -> v exists iff owner_v can legally take shift_u while giving up shift_v
@@ -411,6 +431,7 @@ def solve_cycles(req: SolveRequest) -> SolveResponse:
                     )
                 )
                 two_way_count += 1
+                _guard_candidate_count(len(cycles))
 
     # Enumerate canonical 3-cycles (u < v, u < w, v != w, u -> v -> w -> u, distinct workers)
     three_way_count = 0
@@ -452,6 +473,7 @@ def solve_cycles(req: SolveRequest) -> SolveResponse:
                     )
                 )
                 three_way_count += 1
+                _guard_candidate_count(len(cycles))
 
     cycles.sort(key=lambda c: (-c.cycle_length, -c.priority_score, c.proposal_key))
 
