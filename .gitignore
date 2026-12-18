@@ -1,0 +1,21 @@
+# Dependencies & virtualenvs
+node_modules/
+.venv
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Build outputs
+dist/
+.next/
+out/
+build/
+*.tsbuildinfo
+
+# Env & secrets
+.env
+.env.*
+*.pem
+*.key
+*.log
+.DS_Store

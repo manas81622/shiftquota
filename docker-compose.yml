@@ -1,0 +1,53 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: hybrid
+      POSTGRES_PASSWORD: hybrid
+      POSTGRES_DB: shiftquota
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hybrid -d shiftquota"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  solver-service:
+    build:
+      context: ./services/solver-service
+    ports:
+      - "8003:8003"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8003/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: ./apps/api
+    environment:
+      PORT: 4003
+      DATABASE_URL: postgresql://hybrid:hybrid@postgres:5432/shiftquota
+      SOLVER_URL: http://solver-service:8003
+    ports:
+      - "4003:4003"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      solver-service:
+        condition: service_started
+
+  web:
+    build:
+      context: ./apps/web
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:4003
+    ports:
+      - "3003:3003"
+    depends_on:
+      - api
