@@ -1,13 +1,43 @@
-# ShiftQuota — Multi-Way Shift-Swap & F-1 Compliance Engine
+# ShiftQuota
 
-**ShiftQuota** replaces the manual **UKG Pro + unofficial WhatsApp group** workflow used by University at Buffalo Campus Dining (CDS) student workers to trade shifts around classes and exams.
+Multi-way shift-swap solver and F-1 20-hour weekly cap console built to replace the manual UKG Pro + WhatsApp group loop at University at Buffalo Campus Dining (CDS).
 
-Today, when a student worker has an exam conflict, they post their shift in UKG Pro, text a WhatsApp group hoping a friend sees it, and wait for someone to jump back into UKG Pro and claim it. Worse, **F-1 international students face a strict 20-hour/week legal work-hour cap** — one accidental pickup or poorly tracked trade can trigger a visa violation, and near-cap students (19.0–19.5h/week) cannot take extra hours at all without an even multi-way trade.
+![TypeScript](https://img.shields.io/badge/TypeScript-NestJS%20%2B%20Next.js%2015-3178C6?style=flat-square)
+![Python](https://img.shields.io/badge/Python-FastAPI%20%2B%20SciPy%20MILP-3776AB?style=flat-square)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17%20Row%20Locking-4169E1?style=flat-square)
+![Socket.IO](https://img.shields.io/badge/Socket.IO-Live%20Board-0F172A?style=flat-square)
 
-**ShiftQuota solves both problems end-to-end:**
-1. **Instant 1-Way Eligible Pickups**: Automatically matches open shifts against friends who are free around their UB classes/exams, station-qualified, satisfy minimum rest gaps (`>= 8h`), and remain strictly under their F-1 `20.0h/week` legal cap.
-2. **2-Way & 3-Way Trade Cycles + SciPy ILP Packing**: Builds a directed feasibility graph over open swap requests to unlock `A <-> B` and `A -> B -> C -> A` net-zero-hour trade cycles (where zero 2-way swaps exist), then solves a binary Integer Linear Program (`scipy.optimize.milp`) to select the maximum-weight disjoint batch.
-3. **One-Tap Atomic Execution**: Executes 1-way pickups and multi-way swap cycles inside a single PostgreSQL transaction with deterministic global row-lock ordering (`workers ASC -> shifts ASC -> swap_proposals`), guaranteeing **0 double-bookings**, **0 F-1 20h cap breaches**, and **0 deadlocks**, while streaming live updates over Socket.IO.
+---
+
+## Why I Built This
+
+Working shifts at UB Campus Dining (C3, Goodyear, Putnam's, Crossroads), trading a shift around an exam usually takes two apps and a lot of waiting: you post the open shift in UKG Pro, text an unofficial WhatsApp group hoping a friend is free, and wait for someone to jump back into UKG Pro to claim it.
+
+If you are an F-1 international student, it is even tighter. You have a hard **20-hour/week legal work cap**. If you are already scheduled for 19.0 or 19.5 hours, you cannot pick up an extra shift without violating your visa rules, and a direct 2-way swap often fails because the person who can cover your Tuesday grill shift does not need the Thursday shift you can work.
+
+ShiftQuota handles the whole loop in one place:
+- Finds eligible **1-way pickups** from coworkers who are actually free around their UB classes and exams, qualified for that station, meet the 8-hour rest gap, and stay at or under 20.0h/week.
+- Searches a directed feasibility graph for **2-way (`A <-> B`)** and **3-way (`A -> B -> C -> A`)** net-zero-hour trade cycles, then packs the best non-overlapping batch with a binary ILP (`scipy.optimize.milp`).
+- Executes pickups and multi-party swaps in a single PostgreSQL transaction with row-level locking so concurrent clicks cannot double-book a shift or push an F-1 student past 20.0 hours.
+
+---
+
+## Console Screenshots
+
+### Swap Cycles & One-Tap Board
+Visualizes 3-way and 2-way trade cycles with each worker's pre- and post-swap weekly hours, ILP optimal batch markers, open dining requests, and the live Socket.IO + `swap_audit_log` stream.
+
+![ShiftQuota Swap Cycles Console](docs/screenshots/01-swap-cycles-console.png)
+
+### F-1 Hour-Cap Monitor
+Tracks weekly scheduled hours against the 20.0h F-1 legal limit marker alongside station qualifications and UB class/exam blocks.
+
+![ShiftQuota F-1 Hour-Cap Monitor](docs/screenshots/02-f1-hour-cap-monitor.png)
+
+### Multi-Scale Benchmarks & Concurrency Proof
+Compares 2-way-only, 2+3-way, and full 1+2+3-way fill rates across 40, 100, and 250 workers alongside the live 20-way PostgreSQL stress test results.
+
+![ShiftQuota Benchmarks and Concurrency Proof](docs/screenshots/03-benchmarks-concurrency.png)
 
 ---
 
@@ -16,9 +46,9 @@ Today, when a student worker has an exam conflict, they post their shift in UKG 
 ```
 +-------------------------------+       Socket.IO + REST       +---------------------------------------+
 |  Next.js 15 Console (:3003)   | <--------------------------> |  NestJS + Socket.IO API (:4003)       |
-|  - F-1 20h Hour-Cap Gauges    |                              |  - Atomic SELECT ... FOR UPDATE       |
-|  - 1W / 2W / 3W Swap Chains   |                              |  - Lock Hierarchy: workers -> shifts  |
-|  - One-Tap Swap Confirmation  |                              |  - Immutable swap_audit_log           |
+|  - 1W / 2W / 3W Cycle Graphs  |                              |  - Atomic SELECT ... FOR UPDATE       |
+|  - F-1 20h Hour-Cap Monitor   |                              |  - Lock Order: workers -> shifts      |
+|  - One-Tap Swap Execution     |                              |  - Immutable swap_audit_log           |
 +-------------------------------+                              +------------------+--------------------+
                                                                                   |
                                               +-----------------------------------+-----------------------------------+
@@ -36,36 +66,53 @@ Today, when a student worker has an exam conflict, they post their shift in UKG 
 
 ## Defense-in-Depth F-1 20-Hour Invariant
 
-1. **Database Schema Guard (`db/init.sql`)**: `CHECK` constraint enforces `(visa_status = 'F1' AND weekly_hour_cap <= 20.00)`.
-2. **Solver Pre-Filter (`services/solver-service/app/solver.py`)**: Every candidate 1-way pickup and 2-way/3-way cycle edge checks station qualifications, class/exam overlaps, `>= 8.0h` rest gaps, and hard-clamped `<= 20.0h` weekly hours before proposing it.
-3. **Transactional Execution Guard (`apps/api/src/swaps/swaps.service.ts`)**: Inside `BEGIN ... COMMIT`, locks `workers ORDER BY id ASC FOR UPDATE`, then `shifts ORDER BY id ASC FOR UPDATE`, then `swap_proposals FOR UPDATE`, re-verifies all invariants against the locked rows, and returns HTTP `409 Conflict` on any race condition or cap breach.
+1. **Database Schema Guard (`db/init.sql`)**: A PostgreSQL `CHECK` constraint enforces `(visa_status = 'F1' AND weekly_hour_cap <= 20.00)` at the table level.
+2. **Solver Pre-Filter (`services/solver-service/app/solver.py`)**: Every candidate 1-way pickup and 2-way/3-way cycle edge checks station qualifications, UB class/exam overlaps, `>= 8.0h` rest gaps, and post-swap weekly hours before ILP selection.
+3. **Transactional Execution Guard (`apps/api/src/swaps/swaps.service.ts`)**: Before committing any swap, NestJS opens a PostgreSQL transaction, locks all involved `workers`, `shifts`, and `swap_proposals` rows with `SELECT ... FOR UPDATE`, re-sums weekly hours inside the transaction, and rolls back with HTTP `409 Conflict` if any cap or assignment changed in flight. Every committed swap writes an immutable snapshot to `swap_audit_log`.
 
 ---
 
-## Verified Benchmarks & Concurrency Proof
+## Verified Benchmarks
 
-### 1. Deterministic Simulation Benchmark (`eval/benchmark_solver.py`)
-Synthetic UB Campus Dining workloads (60% F-1 / 40% domestic, 2 station qualifications/worker, UB class/exam blocks, fixed RNG seeds):
+### Multi-Scale Solver Simulation (`services/solver-service/benchmark.py`)
 
-| Campus Scale | Open Requests | 2-Way Only Fill | 2-Way + 3-Way Fill | Full ShiftQuota (1W+2W+3W) | Total Solve | ILP Time | Invariant Violations |
-|---:|---:|---:|---:|---:|---:|---:|---:|
-| **40 workers** | 12 | 4/12 (33.3%) | 4/12 (33.3%) | **11/12 (91.7%)** | 13.60 ms | 6.93 ms | **0%** |
-| **100 workers** | 31 | 24/31 (77.4%) | 28/31 (90.3%) | **31/31 (100.0%)** | 59.52 ms | 17.77 ms | **0%** |
-| **250 workers** | 79 | 72/79 (91.1%) | 78/79 (98.7%) | **79/79 (100.0%)** | 1379.51 ms | 1103.59 ms | **0%** |
+Deterministic UB campus dining simulation (55% F-1 staff capped at 20.0h/week, 45% domestic staff capped at 28.0h/week, 8h minimum rest gap, class/exam conflict blocks):
 
-### 2. Live PostgreSQL 17 Concurrency Stress Test (`apps/api/test/concurrency.ts`)
-- **Trial 1 — F-1 20.0h Cap Race** (20 simultaneous distinct 2.0h shift pickups targeting 1 F-1 worker at `18.0h/20.0h`):
-  - **1 winner**, **19 clean HTTP `409 Conflict`**, **0 other errors**, final F-1 hours **`20.00h`**, **0 cap breaches**, `50.94 ms`.
-- **Trial 2 — Double-Booking Race** (20 simultaneous workers claiming the exact same open shift):
-  - **1 winner**, **19 clean HTTP `409 Conflict`**, **0 other errors**, **0 double-bookings**, `12.24 ms`.
-- **PostgreSQL `pg_stat_database.deadlocks` delta**: **`0`** (after enforcing global lock hierarchy `workers ASC -> shifts ASC -> swap_proposals` to prevent AB-BA deadlocks).
+| Scale (Workers) | Open Requests | 2-Way Only Fill | 2+3-Way Cycle Fill | Full ShiftQuota (1+2+3W) | Total Solve Time | ILP Time | Invariant Violations |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **40** | 12 | 4 / 12 (33.3%) | 4 / 12 (33.3%) | **11 / 12 (91.7%)** | 13.60 ms | 6.93 ms | **0%** |
+| **100** | 31 | 24 / 31 (77.4%) | 28 / 31 (90.3%) | **31 / 31 (100.0%)** | 59.52 ms | 17.77 ms | **0%** |
+| **250** | 79 | 72 / 79 (91.1%) | 78 / 79 (98.7%) | **79 / 79 (100.0%)** | 1379.51 ms | 1103.59 ms | **0%** |
+
+At 100 workers, adding 3-way cycles raises cycle-only fill rate from 77.4% to 90.3%, and combining 1-way pickups with 2-way/3-way ILP packing reaches 100.0% in 59.52 ms with 0% constraint violations across all scales.
+
+### Live 20-Way PostgreSQL Concurrency Stress Test (`scripts/concurrency_stress_test.py`)
+
+Run directly against live NestJS (`:4003`) and PostgreSQL 17:
+- **Trial 1 (F-1 20.0h Cap Race)**: 20 simultaneous distinct 2.0h shift pickups targeting one F-1 worker already at `18.0h / 20.0h` resulted in **1 winner (HTTP 200)**, **19 HTTP 409 Conflict**, final F-1 hours **`20.00h`**, and **0 cap breaches** in `50.94 ms`.
+- **Trial 2 (Double-Booking Race)**: 20 simultaneous workers claiming the exact same open shift resulted in **1 winner (HTTP 200)**, **19 HTTP 409 Conflict**, and **0 double-bookings** in `12.24 ms`.
+- **Deadlock Counter**: `pg_stat_database.deadlocks` delta = **`0`**.
+
+---
+
+## Notes & Debugging
+
+During the first run of the 20-way concurrency stress test, PostgreSQL threw an AB-BA deadlock when concurrent requests locked `swap_proposals` first and `workers` second in different orders. Fixing it required enforcing a single global lock hierarchy inside `swaps.service.ts`:
+
+```
+1. SELECT ... FROM workers WHERE id = ANY($1) ORDER BY id ASC FOR UPDATE
+2. SELECT ... FROM shifts  WHERE id = ANY($1) ORDER BY id ASC FOR UPDATE
+3. SELECT ... FROM swap_proposals WHERE id = $1 FOR UPDATE
+```
+
+After switching to deterministic ascending-ID lock acquisition, re-running both 20-way concurrency trials dropped `pg_stat_database.deadlocks` to `0` while keeping p100 batch completion under 51 ms.
 
 ---
 
 ## Running Locally
 
 ```bash
-# 1. Initialize & seed PostgreSQL database
+# 1. Initialize and seed PostgreSQL
 PGPASSWORD=hybrid psql -h 127.0.0.1 -U hybrid -d shiftquota -f db/init.sql
 PGPASSWORD=hybrid psql -h 127.0.0.1 -U hybrid -d shiftquota -f db/seed.sql
 
@@ -79,7 +126,18 @@ cd apps/api && npm run build && npm start
 cd apps/web && npm run build && npm start
 ```
 
-Or run the full stack via Docker Compose:
+Or run the full stack with Docker Compose:
+
 ```bash
 docker compose up --build
+```
+
+### Running Tests
+
+```bash
+# Python solver & F-1 invariant tests
+cd services/solver-service && ../../.venv/bin/pytest
+
+# NestJS API unit tests
+cd apps/api && npm test
 ```
